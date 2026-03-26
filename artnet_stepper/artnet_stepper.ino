@@ -118,6 +118,18 @@ void motorTask(void *pvParameters) {
         portENTER_CRITICAL(&motorMux);
         
         if (motorsEnabled && !estopActive) {
+            // Update targets once per iteration (outside stepping loops)
+            if (!motor0Control.isVelocityMode) {
+                if (stepper0.targetPosition() != motor0Control.targetPosition) {
+                    stepper0.moveTo(motor0Control.targetPosition);
+                }
+            }
+            if (!motor1Control.isVelocityMode) {
+                if (stepper1.targetPosition() != motor1Control.targetPosition) {
+                    stepper1.moveTo(motor1Control.targetPosition);
+                }
+            }
+            
             // Process multiple steps per iteration for motor 0
             for (int i = 0; i < STEPS_PER_ITERATION; i++) {
                 if (motor0Control.isVelocityMode) {
@@ -132,9 +144,11 @@ void motorTask(void *pvParameters) {
                         }
                     }
                 } else {
-                    stepper0.moveTo(motor0Control.targetPosition);
-                    if (!stepper0.run()) {
-                        break; // No more steps needed
+                    // runSpeedToPosition ignores acceleration, uses speed set by setMaxSpeed
+                    // This allows consistent speed even with frequent target updates
+                    stepper0.setSpeed(stepper0.distanceToGo() > 0 ? motor0Control.maxSpeed : -motor0Control.maxSpeed);
+                    if (!stepper0.runSpeedToPosition()) {
+                        break; // At target position
                     }
                 }
             }
@@ -153,9 +167,10 @@ void motorTask(void *pvParameters) {
                         }
                     }
                 } else {
-                    stepper1.moveTo(motor1Control.targetPosition);
-                    if (!stepper1.run()) {
-                        break; // No more steps needed
+                    // runSpeedToPosition ignores acceleration, uses speed set by setMaxSpeed
+                    stepper1.setSpeed(stepper1.distanceToGo() > 0 ? motor1Control.maxSpeed : -motor1Control.maxSpeed);
+                    if (!stepper1.runSpeedToPosition()) {
+                        break; // At target position
                     }
                 }
             }
@@ -305,7 +320,12 @@ void WiFiEvent(WiFiEvent_t event) {
 }
 
 void setupEthernet() {
+    // Register event handler BEFORE any ETH operations
     WiFi.onEvent(WiFiEvent);
+    
+    // Small delay for PHY to stabilize after power-on
+    delay(50);
+    
     // For ESP32 Arduino Core 3.x, the parameter order is: type, phy_addr, mdc, mdio, power, clk_mode
     ETH.begin(ETH_PHY_TYPE, ETH_PHY_ADDR, ETH_PHY_MDC, ETH_PHY_MDIO, ETH_PHY_POWER, ETH_CLK_MODE);
 }
@@ -600,7 +620,7 @@ void updateDisplay() {
         // Line 3: Network status
         display.setCursor(0, 18);
         if (artnetConnected) {
-            display.print("ArtNet OK");
+            display.print("ArtNet");
             display.print(" U: ");
             display.print(startUniverse);
             display.print(" Ch: ");
